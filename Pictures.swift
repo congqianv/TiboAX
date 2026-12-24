@@ -3,15 +3,15 @@ import ImageIO
 import UniformTypeIdentifiers
 
 struct Pictures {
-  static let titles = ["轻度", "中", "高", "极高"]
+  static let titles = ["轻度", "中", "高", "极高", "Max", "Ultra"]
   static let file = URL.applicationSupportDirectory.appending(path: "TiboAX/Pictures.plist")
   static let defaults: [CGImage] = {
     let url = Bundle.main.url(forResource: "levels", withExtension: "png")!
     let sprite = CGImageSourceCreateImageAtIndex(
       CGImageSourceCreateWithURL(url as CFURL, nil)!, 0, nil)!
-    let side = sprite.width / 2
+    let side = sprite.width / 3
     return titles.indices.map { i in
-      sprite.cropping(to: CGRect(x: i % 2 * side, y: i / 2 * side, width: side, height: side))!
+      sprite.cropping(to: CGRect(x: i % 3 * side, y: i / 3 * side, width: side, height: side))!
     }
   }()
 
@@ -63,7 +63,7 @@ struct Pictures {
 
 final class PictureEditor: NSObject {
   private let window = NSWindow(
-    contentRect: NSRect(x: 0, y: 0, width: 572, height: 270),
+    contentRect: NSRect(x: 0, y: 0, width: 844, height: 270),
     styleMask: [.titled, .closable], backing: .buffered, defer: false)
   private var draft = Pictures()
   private var previews = [NSImageView]()
@@ -103,10 +103,10 @@ final class PictureEditor: NSObject {
     reset.frame = NSRect(x: 18, y: 12, width: 128, height: 30)
     let cancel = NSButton(title: "取消", target: window, action: #selector(NSWindow.performClose(_:)))
     cancel.keyEquivalent = "\u{1b}"
-    cancel.frame = NSRect(x: 380, y: 12, width: 84, height: 30)
+    cancel.frame = NSRect(x: 652, y: 12, width: 84, height: 30)
     let save = NSButton(title: "保存", target: self, action: #selector(saveChanges))
     save.keyEquivalent = "\r"
-    save.frame = NSRect(x: 466, y: 12, width: 84, height: 30)
+    save.frame = NSRect(x: 738, y: 12, width: 84, height: 30)
     for button in [reset, cancel, save] { content.addSubview(button) }
   }
 

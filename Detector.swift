@@ -1,11 +1,9 @@
 import Cocoa
 
-struct Picker {
+struct Picker: Equatable {
   let frame: CGRect
   let model: String
   let level: Int
-  let thumb: CGFloat
-  var step: CGFloat { (frame.width - 50) / 3 }
 }
 
 private func get(_ e: AXUIElement, _ key: String) -> CFTypeRef? {
@@ -30,8 +28,8 @@ final class Detector {
   private var slider: AXUIElement?
   private var panel: AXUIElement?
   private var model = ""
-  private var dragging = false
   private var lastLevel: Int?
+  private var container: AXUIElement?
   private var discovery = 0.0
   init(pid: pid_t) {
     app = AXUIElementCreateApplication(pid)
@@ -58,7 +56,10 @@ final class Detector {
       guard let e = current else { break }
       for attr in ["AXValue", "AXTitle", "AXDescription"] {
         if let text = get(e, attr) as? String, text.hasPrefix("GPT-"), text.count < 70 {
-          return text.components(separatedBy: CharacterSet(charactersIn: ",，\n")).first ?? text
+          let name = text.components(separatedBy: CharacterSet(charactersIn: ",，\n")).first ?? text
+          return name.replacingOccurrences(
+            of: #"(?i)\s+(?:Ultra|Max|Extra High|High|Medium|Low|轻度|极高|高|中)\s*$"#, with: "",
+            options: .regularExpression)
         }
       }
       guard let parent = get(e, "AXParent") else { break }
@@ -76,13 +77,17 @@ final class Detector {
       if role == "AXSlider" { candidate = e }
       // Use the slider's own menu row. The model header is sometimes absent during a drag.
       if (210...320).contains(f.width), (22...26).contains(f.height), role == "AXMenuItem" {
-        let frame = popup(f)
+        let ancestor = popupContainer(e, track: f)
+        let frame = Self.popup(f, container: ancestor.map(bounds))
         let name = name(at: frame)
         let control = candidate ?? findSlider(e)
-        if control != nil || name.hasPrefix("GPT-") || header(frame) != nil {
+        if control != nil || name.hasPrefix("GPT-") || header(frame) != nil
+          || header(Self.popup(f, container: nil, expanded: true)) == 5
+        {
           slider = control
           panel = e
           model = name
+          container = ancestor
           lastLevel = nil
           return true
         }
@@ -92,8 +97,32 @@ final class Detector {
     }
     return false
   }
-  private func popup(_ track: CGRect) -> CGRect {
-    CGRect(x: track.minX - 12, y: track.midY - 72, width: track.width + 24, height: 96)
+  // The track stays 24 points from the bottom while the header expands.
+  static func popup(_ track: CGRect, container: CGRect?, expanded: Bool = false) -> CGRect {
+    let bottom = track.midY + 24
+    var height: CGFloat = expanded ? 120 : 96
+    if let box = container, abs(box.width - track.width - 24) <= 2,
+      abs(box.midX - track.midX) <= 2, abs(box.maxY - bottom) <= 2,
+      (94...144).contains(box.height)
+    {
+      height = min(120, max(96, box.height.rounded()))
+    }
+    return CGRect(x: track.minX - 12, y: bottom - height, width: track.width + 24, height: height)
+  }
+
+  private func popupContainer(_ row: AXUIElement, track: CGRect) -> AXUIElement? {
+    var node = row
+    for _ in 0..<7 {
+      guard let parent = get(node, "AXParent") else { break }
+      node = parent as! AXUIElement
+      let rect = bounds(node)
+      if abs(rect.width - track.width - 24) <= 1, (94...144).contains(rect.height),
+        abs(rect.maxY - track.midY - 24) <= 2
+      {
+        return node
+      }
+    }
+    return nil
   }
   private func discover() {
     if let focus = get(app, "AXFocusedUIElement"), attach(focus as! AXUIElement) { return }
@@ -103,19 +132,29 @@ final class Detector {
       app, Float(m.x), Float(NSScreen.screens[0].frame.height - m.y), &hit)
     if let hit { _ = attach(hit) }
   }
+  static func level(named title: String) -> Int? {
+    let text = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    switch text {
+    case "轻度", "低", "low", "light": return 0
+    case "中", "medium": return 1
+    case "高", "high": return 2
+    case "极高", "extra high", "xhigh": return 3
+    case "max": return 4
+    case "ultra": return 5
+    default: return nil
+    }
+  }
+
   private func header(_ f: CGRect) -> Int? {
     guard let label = hit(f.midX, f.minY + 20) else { return nil }
-    let levels = [
-      ["轻度", "低", "Low", "Light"], ["中", "Medium"], ["高", "High"],
-      ["极高", "Extra high", "Extra High"],
-    ]
     for key in ["AXValue", "AXTitle", "AXDescription"] {
-      guard let value = get(label, key) as? String else { continue }
-      let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
-      if let i = levels.firstIndex(where: { $0.contains(text) }) { return i }
+      if let value = get(label, key) as? String, let level = Self.level(named: value) {
+        return level
+      }
     }
     return nil
   }
+
   func read() -> Picker? {
     if panel == nil {
       let now = ProcessInfo.processInfo.systemUptime
@@ -128,35 +167,29 @@ final class Detector {
     guard track.width >= 210, track.height >= 20 else {
       self.panel = nil
       slider = nil
-      dragging = false
-      lastLevel = nil
+      container = nil
+      discovery = 0
       return nil
     }
-    let f = popup(track)
-    let span = track.width - 26
-    let point = NSEvent.mouseLocation
-    let mouse = CGPoint(x: point.x, y: NSScreen.screens[0].frame.height - point.y)
-    dragging =
-      NSEvent.pressedMouseButtons & 1 != 0
-      && (dragging || track.insetBy(dx: -3, dy: -6).contains(mouse))
-    var level: Int?
-    var thumb: CGFloat?
-    if dragging {
-      let offset = min(span, max(0, mouse.x - f.minX - 25))
-      level = Int((3 * offset / span).rounded())
-      thumb = 25 + offset
-    } else if let slider, let raw = get(slider, "AXValue") as? NSNumber, raw.doubleValue.isFinite {
-      level = Int(min(3, max(0, raw.doubleValue)).rounded())
-      let k = bounds(slider)
-      if abs(k.midY - track.midY) < 5 && track.contains(k.center) { thumb = k.midX - f.minX }
-    } else {
-      level = header(f)
+    // Use the native label first, even while AX reports a fractional slider value.
+    let box = container.map(bounds)
+    let f = Self.popup(track, container: box, expanded: lastLevel == 5)
+    let alternate = Self.popup(track, container: nil, expanded: f.height < 108)
+    let primary = header(f)
+    let label = primary ?? header(alternate)
+    var level = label
+    if level == nil, let slider, let raw = get(slider, "AXValue") as? NSNumber {
+      let value = raw.doubleValue
+      if value.isFinite, value.rounded() == value, (0...5).contains(value) {
+        level = Int(value)
+      }
     }
-    guard let n = level ?? lastLevel else { return nil }
-    lastLevel = n
-    return Picker(frame: f, model: model, level: n, thumb: thumb ?? 25 + CGFloat(n) * span / 3)
+    guard let selected = level ?? lastLevel else { return nil }
+    lastLevel = selected
+    let frame =
+      primary == nil && label != nil
+      ? alternate : Self.popup(track, container: box, expanded: selected == 5)
+    if model == "模型" && label != nil { model = name(at: frame) }
+    return Picker(frame: frame, model: model, level: selected)
   }
-}
-extension CGRect {
-  fileprivate var center: CGPoint { CGPoint(x: midX, y: midY) }
 }

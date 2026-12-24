@@ -1,15 +1,19 @@
 import Cocoa
+import CoreImage
 
 final class Overlay {
   let panel = NSPanel(
     contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
     defer: false)
-  let root = CALayer(), title = CATextLayer(), model = CATextLayer(),
-    reset = CATextLayer()
-  let track = CALayer(), knob = CALayer()
-  let photos = CALayer(), bg = CAGradientLayer(), cutout = CAShapeLayer()
-  var last: Picker?
-  let colors: [CGColor] = [0x91ceff, 0x91ffc0, 0xdfabff, 0xffda59].map { (hex: Int) in
+  private let root = CALayer(), banner = CALayer(), portrait = CALayer()
+  private let title = CATextLayer(), model = CATextLayer()
+  private let backdrop = CALayer(), vignette = CAGradientLayer()
+  private let background = CAGradientLayer(), mask = CAGradientLayer()
+  private let openings = CAShapeLayer()
+  private var images = [(portrait: CGImage, backdrop: CGImage)]()
+  private(set) var last: Picker?
+  private let colors: [CGColor] = [0x91ceff, 0x91ffc0, 0xdfabff, 0x78caff, 0xffda59, 0xc091ff].map {
+    (hex: Int) in
     let r = CGFloat(hex >> 16)
     let g = CGFloat((hex >> 8) & 255)
     let b = CGFloat(hex & 255)
@@ -25,130 +29,128 @@ final class Overlay {
     panel.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .transient]
     panel.contentView!.layer = root
     panel.contentView!.wantsLayer = true
-    root.cornerRadius = 15
-    root.masksToBounds = true
-    root.borderWidth = 0.6
-    root.borderColor = NSColor.white.withAlphaComponent(0.19).cgColor
-    bg.colors = [
-      NSColor(white: 0.09, alpha: 1).cgColor,
-      NSColor(srgbRed: 0.31, green: 0.22, blue: 0.16, alpha: 1).cgColor,
-    ]
-    bg.startPoint = CGPoint(x: 0, y: 0.5)
-    bg.endPoint = CGPoint(x: 1, y: 0.5)
-    // Leave the real Fast control visible, including hover and selected state.
-    cutout.fillRule = .evenOdd
-    bg.mask = cutout
-    root.addSublayer(bg)
-    root.addSublayer(photos)
-    let fade = CAGradientLayer()
-    fade.colors = [NSColor.clear.cgColor, NSColor.black.cgColor]
-    fade.startPoint = CGPoint(x: 0, y: 0.5)
-    fade.endPoint = CGPoint(x: 0.34, y: 0.5)
-    fade.frame = CGRect(x: 0, y: 0, width: 96, height: 96)
-    photos.mask = fade
-    for _ in Pictures.titles {
-      let layer = CALayer()
-      layer.frame = fade.frame
-      photos.addSublayer(layer)
+    root.addSublayer(banner)
+    banner.masksToBounds = true
+    banner.cornerRadius = 15
+    banner.borderWidth = 0.5
+    banner.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
+    openings.fillRule = .evenOdd
+    openings.contentsScale = 2
+    banner.mask = openings
+    backdrop.backgroundColor = NSColor.black.cgColor
+    background.colors = [0.83, 0.69, 0.46, 0.02, 0.15].map {
+      NSColor(white: 0.03, alpha: $0).cgColor
     }
-    applyPictures(Pictures())
+    background.locations = [0, 0.3, 0.49, 0.7, 1]
+    background.startPoint = CGPoint(x: 0, y: 0.5)
+    background.endPoint = CGPoint(x: 1, y: 0.5)
+    vignette.colors = [0.87, 0.52, 0.0].map { NSColor(white: 0.02, alpha: $0).cgColor }
+    vignette.locations = [0, 0.24, 0.54]
+    mask.colors = [0, 0.15, 1, 1, 0.25, 0].map { NSColor(white: 0, alpha: $0).cgColor }
+    mask.locations = [0, 0.12, 0.35, 0.72, 0.94, 1]
+    mask.startPoint = CGPoint(x: 0, y: 0.5)
+    mask.endPoint = CGPoint(x: 1, y: 0.5)
+    let bottomFade = CAGradientLayer()
+    bottomFade.frame = CGRect(x: 0, y: 0, width: 108, height: 108)
+    bottomFade.colors = [NSColor.clear.cgColor, NSColor.black.cgColor]
+    bottomFade.startPoint = CGPoint(x: 0.5, y: 0)
+    bottomFade.endPoint = CGPoint(x: 0.5, y: 0.21)
+    mask.mask = bottomFade
+    portrait.mask = mask
     title.font = NSFont.systemFont(ofSize: 18, weight: .bold)
     title.fontSize = 18
     title.contentsScale = 2
-    title.frame = CGRect(x: 34, y: 65, width: 112, height: 24)
-    for text in [reset, model] {
-      text.foregroundColor = NSColor.white.withAlphaComponent(0.91).cgColor
-      text.contentsScale = 2
-      text.font = NSFont.systemFont(ofSize: 16)
-      text.fontSize = 16
-      text.alignmentMode = .center
-      text.shadowRadius = 2
-      text.shadowOpacity = 0.6
-      text.shadowOffset = CGSize(width: 0, height: -1)
-    }
-    reset.string = "↺"
+    model.foregroundColor = NSColor.white.withAlphaComponent(0.91).cgColor
+    model.contentsScale = 2
+    model.font = NSFont.systemFont(ofSize: 12)
     model.fontSize = 12
     model.truncationMode = .end
-    model.frame = CGRect(x: 9, y: 48, width: 148, height: 19)
-    track.cornerRadius = 12
-    track.backgroundColor = NSColor(white: 0.17, alpha: 0.64).cgColor
-    track.borderWidth = 0.6
-    track.borderColor = NSColor.white.withAlphaComponent(0.23).cgColor
-    for layer in [reset, model, title, track] { root.addSublayer(layer) }
-    for _ in 0..<4 {
-      let dot = CALayer()
-      dot.cornerRadius = 2
-      dot.backgroundColor = NSColor.white.withAlphaComponent(0.48).cgColor
-      track.addSublayer(dot)
+    for layer in [backdrop, portrait, background, vignette, title, model] {
+      banner.addSublayer(layer)
     }
-    knob.backgroundColor = NSColor.white.cgColor
-    knob.cornerRadius = 14
-    knob.shadowOpacity = 0.24
-    knob.shadowRadius = 2
-    knob.shadowOffset = CGSize(width: 0, height: -1)
-    root.addSublayer(knob)
+    applyPictures(Pictures())
   }
 
   func applyPictures(_ pictures: Pictures) {
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    for (i, layer) in (photos.sublayers ?? []).enumerated() {
-      layer.contents = pictures.image(i)
+    // Precompute small blurred backdrops once, outside the slider polling loop.
+    let context = CIContext()
+    images = Pictures.titles.indices.map { i in
+      let image = pictures.image(i)
+      let source = CIImage(cgImage: image).transformed(
+        by: CGAffineTransform(
+          scaleX: 148 / CGFloat(image.width), y: 80 / CGFloat(image.height)))
+      let blur = source.clampedToExtent().applyingGaussianBlur(sigma: 10)
+      return (
+        image,
+        context.createCGImage(blur, from: CGRect(x: 0, y: 0, width: 148, height: 80)) ?? image
+      )
     }
-    CATransaction.commit()
+    if let last {
+      portrait.contents = images[last.level].portrait
+      backdrop.contents = images[last.level].backdrop
+    }
   }
 
   func show(_ p: Picker) {
     let f = p.frame
+    // Reserve the full portrait above the rail. Native controls keep their own coordinates.
+    let height: CGFloat = 138
     let target = CGRect(
-      x: f.minX, y: NSScreen.screens[0].frame.height - f.maxY, width: f.width, height: f.height)
+      x: f.minX, y: NSScreen.screens[0].frame.height - f.maxY, width: f.width, height: height)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    if panel.frame != target { panel.setFrame(target, display: true) }
-    if bg.frame != root.bounds {
-      bg.frame = root.bounds
-      cutout.frame = bg.bounds
+    if panel.frame != target { panel.setFrame(target, display: false) }
+    let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    let rect = CGRect(x: 0, y: 0, width: f.width, height: height)
+    if banner.frame != rect || last?.frame.height != f.height {
+      banner.frame = rect
+      backdrop.frame = rect
+      vignette.frame = rect
+      background.frame = rect
+      openings.frame = rect
+      // The native thumb grows to 32 pt while pressed. Keep the whole rail clear.
       let path = CGMutablePath()
-      path.addRect(bg.bounds)
-      path.addEllipse(in: CGRect(x: 5, y: f.height - 32, width: 24, height: 24))
-      cutout.path = path
-      photos.frame = CGRect(x: f.width - 96, y: 0, width: 96, height: 96)
+      path.addRect(rect)
+      path.addRoundedRect(
+        in: CGRect(x: 8, y: 7, width: f.width - 16, height: 34),
+        cornerWidth: 17, cornerHeight: 17)
+      for x in [CGFloat(17), f.width - 20] {
+        path.addEllipse(in: CGRect(x: x - 12, y: f.height - 32, width: 24, height: 24))
+      }
+      if f.height >= 114 {
+        path.addRoundedRect(
+          in: CGRect(x: rect.midX - 57, y: f.height - 72, width: 114, height: 20),
+          cornerWidth: 10, cornerHeight: 10)
+      }
+      openings.path = path
+      portrait.frame = CGRect(x: f.width - 120, y: height - 108, width: 108, height: 108)
+      mask.frame = portrait.bounds
+      title.frame = CGRect(x: 36, y: 96, width: f.width - 140, height: 24)
+      model.frame = CGRect(x: 36, y: 74, width: f.width - 147, height: 18)
     }
-    reset.frame = CGRect(x: f.width - 31, y: 65, width: 22, height: 22)
     model.string = p.model + " ›"
-    track.frame = CGRect(x: 12, y: 12, width: f.width - 24, height: 24)
-    for (i, dot) in track.sublayers!.enumerated() {
-      dot.frame = CGRect(x: 11 + p.step * CGFloat(i), y: 10, width: 4, height: 4)
-    }
-    knob.frame = CGRect(x: p.thumb - 14, y: 10, width: 28, height: 28)
     if last?.level != p.level {
       title.string = Pictures.titles[p.level]
       title.foregroundColor = colors[p.level]
-    }
-    // Keep an opaque base under each blend to avoid dimming between portraits.
-    let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    let position = reduced ? CGFloat(p.level) : min(3, max(0, (p.thumb - 25) / p.step))
-    for (i, layer) in (photos.sublayers ?? []).enumerated() {
-      let target = Float(min(1, max(0, position - CGFloat(i) + 1)))
-      guard last != nil, !reduced else {
-        layer.removeAllAnimations()
-        layer.opacity = target
-        continue
+      if last != nil && !reduced {
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = 0.2
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        backdrop.add(fade, forKey: "transition")
+        portrait.add(fade, forKey: "transition")
+      } else {
+        backdrop.removeAllAnimations()
+        portrait.removeAllAnimations()
       }
-      guard abs(layer.opacity - target) > 0.0001 else { continue }
-      let current = layer.presentation()?.opacity ?? layer.opacity
-      layer.opacity = target
-      let fade = CABasicAnimation(keyPath: "opacity")
-      fade.fromValue = current
-      fade.toValue = target
-      fade.duration = abs(current - target) > 0.55 ? 0.32 : 0.12
-      fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.65, 0.32, 1)
-      layer.add(fade, forKey: "blend")
+      portrait.contents = images[p.level].portrait
+      backdrop.contents = images[p.level].backdrop
     }
     CATransaction.commit()
     if !panel.isVisible { panel.orderFrontRegardless() }
     last = p
   }
+
   func hide() {
     if panel.isVisible { panel.orderOut(nil) }
     last = nil

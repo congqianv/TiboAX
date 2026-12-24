@@ -65,16 +65,12 @@ final class Controller: NSObject, NSApplicationDelegate {
     let now = ProcessInfo.processInfo.systemUptime
     if let p = detector?.read() {
       lastRead = now
-      if let prev = overlay.last, prev.frame == p.frame, prev.level == p.level,
-        prev.thumb == p.thumb, prev.model == p.model
-      {
-        return
-      }
+      if overlay.last == p { return }
       overlay.show(p)
       status("已同步 · 第 \(p.level+1) 档")
     } else if now - lastRead > 0.11 {
       if overlay.last != nil { overlay.hide() }
-      status("等待四档滑块")
+      status("等待思考等级滑块")
     }
   }
 }
