@@ -46,16 +46,12 @@ final class Overlay {
     fade.endPoint = CGPoint(x: 0.34, y: 0.5)
     fade.frame = CGRect(x: 0, y: 0, width: 96, height: 96)
     photos.mask = fade
-    let sprite = NSImage(contentsOf: Bundle.main.url(forResource: "levels", withExtension: "png")!)!
-      .cgImage(forProposedRect: nil, context: nil, hints: nil)!
-    for i in 0..<4 {
+    for _ in Pictures.titles {
       let layer = CALayer()
-      layer.contents = sprite
-      layer.contentsRect = CGRect(
-        x: Double(i % 2) / 2, y: Double(1 - i / 2) / 2, width: 0.5, height: 0.5)
       layer.frame = fade.frame
       photos.addSublayer(layer)
     }
+    applyPictures(Pictures())
     title.font = NSFont.systemFont(ofSize: 18, weight: .bold)
     title.fontSize = 18
     title.contentsScale = 2
@@ -93,6 +89,15 @@ final class Overlay {
     root.addSublayer(knob)
   }
 
+  func applyPictures(_ pictures: Pictures) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for (i, layer) in (photos.sublayers ?? []).enumerated() {
+      layer.contents = pictures.image(i)
+    }
+    CATransaction.commit()
+  }
+
   func show(_ p: Picker) {
     let f = p.frame
     let target = CGRect(
@@ -117,7 +122,7 @@ final class Overlay {
     }
     knob.frame = CGRect(x: p.thumb - 14, y: 10, width: 28, height: 28)
     if last?.level != p.level {
-      title.string = ["轻度", "中", "高", "极高"][p.level]
+      title.string = Pictures.titles[p.level]
       title.foregroundColor = colors[p.level]
     }
     // Keep an opaque base under each blend to avoid dimming between portraits.

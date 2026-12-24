@@ -2,6 +2,7 @@ import Cocoa
 
 final class Controller: NSObject, NSApplicationDelegate {
   let overlay = Overlay()
+  lazy var editor = PictureEditor { [weak self] in self?.overlay.applyPictures($0) }
   let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   let state = NSMenuItem(title: "等待 Codex", action: nil, keyEquivalent: "")
   var detector: Detector?
@@ -14,6 +15,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     item.button?.title = "Tibo"
     let menu = NSMenu()
     menu.addItem(state)
+    menu.addItem(withTitle: "自定义图片…", action: #selector(editPictures), keyEquivalent: ",").target = self
     menu.addItem(withTitle: "暂停", action: #selector(toggle(_:)), keyEquivalent: "").target = self
     menu.addItem(
       withTitle: "退出 Tibo", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -25,6 +27,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in self.refresh() }
     refresh()
   }
+  @objc func editPictures() { editor.show() }
   @objc func toggle(_ sender: NSMenuItem) {
     paused.toggle()
     sender.title = paused ? "继续" : "暂停"
